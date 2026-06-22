@@ -1,6 +1,6 @@
 import axios, { RawAxiosRequestHeaders } from "axios";
 import { logger } from "..";
-import { Entry, NightscoutAPI, NightscoutConfig } from "./interface";
+import { Entry, NightscoutAPI, NightscoutConfig, mapEntryToBasePayload } from "./interface";
 
 interface NightscoutApiV3HttpHeaders extends RawAxiosRequestHeaders {
   Authorization: string;
@@ -87,11 +87,7 @@ export class Client implements NightscoutAPI {
     }
 
     const entryPayloads = entries.map((entry) => ({
-      type: "sgv",
-      sgv: entry.sgv,
-      direction: entry.direction?.toString(),
-      device: this.device,
-      date: entry.date.getTime(),
+      ...mapEntryToBasePayload(entry, this.device),
       app: this.app,
     }));
 

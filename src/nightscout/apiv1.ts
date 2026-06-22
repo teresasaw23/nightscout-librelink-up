@@ -1,5 +1,5 @@
 import axios, {RawAxiosRequestHeaders} from "axios";
-import {Entry, NightscoutAPI, NightscoutConfig} from "./interface";
+import {Entry, NightscoutAPI, NightscoutConfig, mapEntryToBasePayload} from "./interface";
 
 interface NightscoutApiV1HttpHeaders extends RawAxiosRequestHeaders {
   "api-secret": string | undefined;
@@ -37,11 +37,7 @@ export class Client implements NightscoutAPI {
   async uploadEntries(entries: Entry[]): Promise<void> {
     const url = new URL("/api/v1/entries", this.baseUrl).toString();
     const entriesV1 = entries.map((e) => ({
-      type: "sgv",
-      sgv: e.sgv,
-      direction: e.direction?.toString(),
-      device: this.device,
-      date: e.date.getTime(),
+      ...mapEntryToBasePayload(e, this.device),
       dateString: e.date.toISOString(),
     }));
 
