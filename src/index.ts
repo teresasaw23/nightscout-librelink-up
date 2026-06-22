@@ -67,13 +67,13 @@ axios.interceptors.response.use(
     {
         if (error.response)
         {
-            logger.error(JSON.stringify(error.response.data));
+            logger.error(`HTTP ${error.response.status}: ${JSON.stringify(error.response.data)}`);
         }
         else
         {
             logger.error(error.message);
         }
-        return error;
+        return Promise.reject(error);
     }
 );
 
@@ -100,9 +100,18 @@ const libreLinkUpHttpHeaders: LibreLinkUpHttpHeaders = {
     "account-id": "",
 }
 
+function runMain(): void
+{
+    retry(main, { retryAttempts: config.retryAttempts, retryIntervalSeconds: config.retryIntervalSeconds })
+        .catch((error) =>
+        {
+            logger.error("Fatal error after all retry attempts: " + (error instanceof Error ? error.message : String(error)));
+        });
+}
+
 if (config.singleShot)
 {
-    retry(main, { retryAttempts: config.retryAttempts, retryIntervalSeconds: config.retryIntervalSeconds }).then();
+    runMain();
 }
 else
 {
@@ -110,12 +119,12 @@ else
     logger.info("Starting cron schedule: " + schedule)
     const task = cron.schedule(schedule, () =>
     {
-        retry(main, { retryAttempts: config.retryAttempts, retryIntervalSeconds: config.retryIntervalSeconds }).then();
+        runMain();
     }, {});
 
-    // Catch missed exectutions, and retry if exectution is missed
+    // Catch missed executions, and retry if execution is missed
     task.on('execution:missed', () => {
-        retry(main, { retryAttempts: config.retryAttempts, retryIntervalSeconds: config.retryIntervalSeconds }).then();
+        runMain();
     });
 }
 
@@ -129,10 +138,9 @@ async function main(): Promise<void>
         const authTicket: AuthTicket | null = await login();
         if (!authTicket)
         {
-            logger.error("LibreLink Up - No AuthTicket received. Please check your credentials.");
             deleteAuthTicket();
             deleteAccountId();
-            return;
+            throw new Error("LibreLink Up - No AuthTicket received. Please check your credentials.");
         }
         updateAuthTicket(authTicket);
     }
@@ -141,7 +149,7 @@ async function main(): Promise<void>
 
     if (!glucoseGraphData)
     {
-        return;
+        throw new Error("LibreLink Up - No glucose data received.");
     }
 
     await uploadToNightScout(glucoseGraphData);
@@ -167,32 +175,25 @@ export async function login(): Promise<AuthTicket | null>
                 httpsAgent: stealthHttpsAgent
             });
 
-        try
+        if (response.data.status !== 0)
         {
-            if (response.data.status !== 0)
-            {
-                logger.error(`LibreLink Up - Non-zero status code: ${JSON.stringify(response.data)}`)
-                return null;
-            }
-            if (response.data.data.redirect === true && response.data.data.region)
-            {
-                const correctRegion = response.data.data.region.toUpperCase();
-                logger.error(
-                    `LibreLink Up - Logged in to the wrong region. Switch to '${correctRegion}' region.`
-                );
-                return null;
-            }
-            logger.info("Logged in to LibreLink Up");
-            updateAccountId(response.data.data.user.id);
-            return response.data.data.authTicket;
-        } catch (err)
-        {
-            logger.error("Invalid authentication token. Please check your LibreLink Up credentials", err);
+            logger.error(`LibreLink Up - Non-zero status code: ${JSON.stringify(response.data)}`);
             return null;
         }
+        if (response.data.data.redirect === true && response.data.data.region)
+        {
+            const correctRegion = response.data.data.region.toUpperCase();
+            logger.error(
+                `LibreLink Up - Logged in to the wrong region. Switch to '${correctRegion}' region.`
+            );
+            return null;
+        }
+        logger.info("Logged in to LibreLink Up");
+        updateAccountId(response.data.data.user.id);
+        return response.data.data.authTicket;
     } catch (error)
     {
-        logger.error("Invalid credentials", error);
+        logger.error("Login to LibreLink Up failed: " + (error instanceof Error ? error.message : String(error)));
         return null;
     }
 }
@@ -222,9 +223,13 @@ export async function getGlucoseMeasurements(): Promise<GraphData | null>
         return response.data.data;
     } catch (error)
     {
-        logger.error("Error getting glucose measurements", error);
-        deleteAuthTicket();
-        deleteAccountId();
+        logger.error("Error getting glucose measurements: " + (error instanceof Error ? error.message : String(error)));
+        if (axios.isAxiosError(error) && error.response && (error.response.status === 401 || error.response.status === 403))
+        {
+            logger.info("Authentication expired, clearing auth ticket.");
+            deleteAuthTicket();
+            deleteAccountId();
+        }
         return null;
     }
 }
@@ -281,9 +286,13 @@ export async function getLibreLinkUpConnection(): Promise<string | null>
         return connection.patientId;
     } catch (error)
     {
-        logger.error("getting libreLinkUpConnection: ", error);
-        deleteAuthTicket();
-        deleteAccountId();
+        logger.error("Error getting LibreLink Up connection: " + (error instanceof Error ? error.message : String(error)));
+        if (axios.isAxiosError(error) && error.response && (error.response.status === 401 || error.response.status === 403))
+        {
+            logger.info("Authentication expired, clearing auth ticket.");
+            deleteAuthTicket();
+            deleteAccountId();
+        }
         return null;
     }
 }
@@ -329,14 +338,8 @@ async function uploadToNightScout(measurementData: GraphData): Promise<void>
     if (formattedMeasurements.length > 0)
     {
         logger.info("Trying to upload " + formattedMeasurements.length + " glucose measurement items to Nightscout");
-        try
-        {
-            await nightscoutClient.uploadEntries(formattedMeasurements);
-            logger.info("Upload of " + formattedMeasurements.length + " measurements to Nightscout succeeded");
-        } catch (error)
-        {
-            logger.error("Upload to NightScout failed ", error);
-        }
+        await nightscoutClient.uploadEntries(formattedMeasurements);
+        logger.info("Upload of " + formattedMeasurements.length + " measurements to Nightscout succeeded");
     }
     else
     {
@@ -366,16 +369,9 @@ function getLluAuthHeaders(): LibreLinkUpHttpHeaders
     const authenticatedHttpHeaders = libreLinkUpHttpHeaders;
     authenticatedHttpHeaders.Authorization = "Bearer " + getAuthenticationToken();
 
-    if (authTicket)
+    if (authTicket.token)
     {
-        try
-        {
-            // Add SHA-256 hashed account-id to the headers
-            authenticatedHttpHeaders["account-id"] = crypto.createHash("sha256").update(getUserId()).digest("hex");
-        } catch (error)
-        {
-            logger.error("Error getting accountId: ", error);
-        }
+        authenticatedHttpHeaders["account-id"] = crypto.createHash("sha256").update(getUserId()).digest("hex");
     }
     logger.debug("authenticatedHttpHeaders: " + JSON.stringify(authenticatedHttpHeaders));
     return authenticatedHttpHeaders;

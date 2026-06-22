@@ -33,26 +33,20 @@ export class Client implements NightscoutAPI {
   }
 
   async getJwtToken(): Promise<string> {
-    let newToken = "";
-    try {
-      const url = new URL(
-        `/api/v2/authorization/request/${this.accessToken}`,
-        this.baseUrl
-      ).toString();
-      const resp = await axios.get(url, {
-        headers: {
-          ...this.headers,
-          Accept: "application/json",
-        },
-      });
-      if (resp.status !== 200 || !resp.data.token) {
-        throw Error(`Error getting JWT token: ${resp.statusText} `);
-      }
-      newToken = await resp.data.token;
-    } catch (error) {
-      logger.error("Error getting JWT token:", error);
+    const url = new URL(
+      `/api/v2/authorization/request/${this.accessToken}`,
+      this.baseUrl
+    ).toString();
+    const resp = await axios.get(url, {
+      headers: {
+        ...this.headers,
+        Accept: "application/json",
+      },
+    });
+    if (resp.status !== 200 || !resp.data.token) {
+      throw Error(`Error getting JWT token: ${resp.statusText}`);
     }
-    return newToken;
+    return resp.data.token;
   }
 
   async lastEntry(): Promise<Entry | null> {
