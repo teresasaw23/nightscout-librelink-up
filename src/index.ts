@@ -67,7 +67,7 @@ axios.interceptors.response.use(
     {
         if (error.response)
         {
-            logger.error(JSON.stringify(error.response.data));
+            logger.error(`HTTP ${error.response.status}: ${error.response.statusText}`);
         }
         else
         {
@@ -377,7 +377,8 @@ function getLluAuthHeaders(): LibreLinkUpHttpHeaders
             logger.error("Error getting accountId: ", error);
         }
     }
-    logger.debug("authenticatedHttpHeaders: " + JSON.stringify(authenticatedHttpHeaders));
+    const sanitizedHeaders = {...authenticatedHttpHeaders, Authorization: authenticatedHttpHeaders.Authorization ? "Bearer [REDACTED]" : undefined};
+    logger.debug("authenticatedHttpHeaders: " + JSON.stringify(sanitizedHeaders));
     return authenticatedHttpHeaders;
 }
 
