@@ -100,9 +100,14 @@ const libreLinkUpHttpHeaders: LibreLinkUpHttpHeaders = {
     "account-id": "",
 }
 
-if (config.singleShot)
+function retryMain(): void
 {
     retry(main, { retryAttempts: config.retryAttempts, retryIntervalSeconds: config.retryIntervalSeconds }).then();
+}
+
+if (config.singleShot)
+{
+    retryMain();
 }
 else
 {
@@ -110,13 +115,34 @@ else
     logger.info("Starting cron schedule: " + schedule)
     const task = cron.schedule(schedule, () =>
     {
-        retry(main, { retryAttempts: config.retryAttempts, retryIntervalSeconds: config.retryIntervalSeconds }).then();
+        retryMain();
     }, {});
 
     // Catch missed exectutions, and retry if exectution is missed
     task.on('execution:missed', () => {
-        retry(main, { retryAttempts: config.retryAttempts, retryIntervalSeconds: config.retryIntervalSeconds }).then();
+        retryMain();
     });
+}
+
+function resetAuth(): void
+{
+    authTicket = {duration: 0, expires: 0, token: ""};
+    userId = "";
+}
+
+function buildLluApiUrl(path: string): string
+{
+    return "https://" + LIBRE_LINK_UP_URL + path;
+}
+
+function getLluAxiosConfig(headers: LibreLinkUpHttpHeaders): object
+{
+    return {
+        headers,
+        withCredentials: true,
+        httpAgent: cookieAgent,
+        httpsAgent: stealthHttpsAgent,
+    };
 }
 
 async function main(): Promise<void>
@@ -124,14 +150,12 @@ async function main(): Promise<void>
     if (!hasValidAuthentication())
     {
         logger.info("renew token");
-        deleteAuthTicket();
-        deleteAccountId();
+        resetAuth();
         const authTicket: AuthTicket | null = await login();
         if (!authTicket)
         {
             logger.error("LibreLink Up - No AuthTicket received. Please check your credentials.");
-            deleteAuthTicket();
-            deleteAccountId();
+            resetAuth();
             return;
         }
         updateAuthTicket(authTicket);
@@ -153,19 +177,14 @@ export async function login(): Promise<AuthTicket | null>
 
     try
     {
-        const url = "https://" + LIBRE_LINK_UP_URL + "/llu/auth/login"
+        const url = buildLluApiUrl("/llu/auth/login");
         const response: { data: LoginResponse } = await axios.post(
             url,
             {
                 email: config.linkUpUsername,
                 password: config.linkUpPassword,
             },
-            {
-                headers: libreLinkUpHttpHeaders,
-                withCredentials: true, // Enable automatic cookie handling
-                httpAgent: cookieAgent,
-                httpsAgent: stealthHttpsAgent
-            });
+            getLluAxiosConfig(libreLinkUpHttpHeaders));
 
         try
         {
@@ -209,22 +228,16 @@ export async function getGlucoseMeasurements(): Promise<GraphData | null>
             return null;
         }
 
-        const url = "https://" + LIBRE_LINK_UP_URL + "/llu/connections/" + connectionId + "/graph"
+        const url = buildLluApiUrl("/llu/connections/" + connectionId + "/graph");
         const response: { data: GraphResponse } = await axios.get(
             url,
-            {
-                headers: getLluAuthHeaders(),
-                withCredentials: true, // Enable automatic cookie handling
-                httpAgent: cookieAgent,
-                httpsAgent: stealthHttpsAgent,
-            });
+            getLluAxiosConfig(getLluAuthHeaders()));
 
         return response.data.data;
     } catch (error)
     {
         logger.error("Error getting glucose measurements", error);
-        deleteAuthTicket();
-        deleteAccountId();
+        resetAuth();
         return null;
     }
 }
@@ -235,15 +248,10 @@ export async function getLibreLinkUpConnection(): Promise<string | null>
 
     try
     {
-        const url = "https://" + LIBRE_LINK_UP_URL + "/llu/connections"
+        const url = buildLluApiUrl("/llu/connections");
         const response: { data: ConnectionsResponse } = await axios.get(
             url,
-            {
-                headers: getLluAuthHeaders(),
-                withCredentials: true, // Enable automatic cookie handling
-                httpAgent: cookieAgent,
-                httpsAgent: stealthHttpsAgent,
-            });
+            getLluAxiosConfig(getLluAuthHeaders()));
 
         const connectionData = response.data.data;
 
@@ -282,8 +290,7 @@ export async function getLibreLinkUpConnection(): Promise<string | null>
     } catch (error)
     {
         logger.error("getting libreLinkUpConnection: ", error);
-        deleteAuthTicket();
-        deleteAccountId();
+        resetAuth();
         return null;
     }
 }
@@ -381,19 +388,9 @@ function getLluAuthHeaders(): LibreLinkUpHttpHeaders
     return authenticatedHttpHeaders;
 }
 
-function deleteAuthTicket(): void
-{
-    authTicket = {duration: 0, expires: 0, token: ""};
-}
-
 function updateAuthTicket(newAuthTicket: AuthTicket): void
 {
     authTicket = newAuthTicket;
-}
-
-function deleteAccountId(): void
-{
-    userId = "";
 }
 
 function updateAccountId(newUserId: string): void

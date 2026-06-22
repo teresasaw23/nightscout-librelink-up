@@ -30,3 +30,21 @@ export enum Direction {
 	SingleUp = 'SingleUp',
 	NotComputable = 'NOT COMPUTABLE',
 }
+
+export interface BaseEntryPayload {
+	type: string;
+	sgv: number;
+	direction: string | undefined;
+	device: string;
+	date: number;
+}
+
+export function mapEntryToBasePayload(entry: Entry, device: string): BaseEntryPayload {
+	return {
+		type: "sgv",
+		sgv: entry.sgv,
+		direction: entry.direction?.toString(),
+		device,
+		date: entry.date.getTime(),
+	};
+}
